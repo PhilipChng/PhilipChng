@@ -137,7 +137,7 @@ def draw(p, data, last, title, label):
 
     total = sum(c for _, c in data)
     first = data[0][0]
-    caption = f"Each swell is one week on GitHub. {total:,} contributions since {first.day} {first:%b %Y}."
+    caption = f"Each swell is one week on GitHub. {total:,} contributions, {first.day} {first:%b %Y} to {last.day} {last:%b %Y}."
     crest = f"{data[top][1]} in the week of {data[top][0].day} {data[top][0]:%b}"
     alt = f"{NAME}, {TAGLINE.lower()}. A sea whose waves show weekly GitHub contributions up to {last.day} {last:%B %Y}: {total:,} in total. A wooden sailing boat rides the highest wave, {crest}."
 
