@@ -4,7 +4,7 @@ name: Update banner
 # trigger here, because it would run other people's code on that machine.
 on:
   schedule:
-    - cron: "17 22 * * *" # 06:17 in Malaysia
+    - cron: "0 20 * * *" # 4:00 in Malaysia
   workflow_dispatch:
 
 permissions:
@@ -19,9 +19,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Redraw the sea
-        run: uv run scripts/sea.py
+        run: uv run --locked --script scripts/sea.py
       - name: Commit if it changed
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git add assets
           if git diff --cached --quiet; then
@@ -31,4 +35,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Update banner"
-          git push
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main

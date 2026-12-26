@@ -4,7 +4,7 @@
 # ///
 """Draw the README banner: a sea whose swell is the last year of GitHub activity.
 
-Run with: uv run scripts/sea.py
+Run with: uv run --locked --script scripts/sea.py
 
 It reads the public contribution calendar (what a signed-out visitor sees) and
 writes assets/sea-day.svg and assets/sea-night.svg. Text is drawn as outlines
@@ -24,7 +24,7 @@ from fontTools.varLib.instancer import instantiateVariableFont
 USER = "PhilipChng"
 NAME = "Philip Ch\u2019ng"
 TAGLINE = "Builder in Malaysia"
-FONTS = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
+FONTS = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/"
 OUT = pathlib.Path(__file__).parent.parent / "assets"
 
 W, H = 1200, 600
