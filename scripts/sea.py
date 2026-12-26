@@ -1,31 +1,23 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["fonttools==4.60.1"]
-# ///
 """Draw the README banner: a sea whose swell is the last year of GitHub activity.
 
-Run with: uv run --locked --script scripts/sea.py
+    curl -fsS https://github.com/users/PhilipChng/contributions -o page.html
+    python3 scripts/sea.py page.html assets
 
-It reads the public contribution calendar (what a signed-out visitor sees) and
-writes assets/sea-day.svg and assets/sea-night.svg. Text is drawn as outlines
+Reads the public contribution calendar (what a signed-out visitor sees) and writes
+sea-day.svg and sea-night.svg. It uses only the standard library and never touches
+the network. Only dates and whole numbers are taken from the page, so nothing on it
+can end up in the drawing as text. Lettering comes from glyphs.json as outlines,
 because fonts cannot be loaded inside an image on GitHub.
 """
 import datetime as dt
-import io
+import json
 import pathlib
 import re
-import urllib.request
+import sys
 
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
-
-USER = "PhilipChng"
 NAME = "Philip Ch\u2019ng"
 TAGLINE = "Builder in Malaysia"
-FONTS = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/"
-OUT = pathlib.Path(__file__).parent.parent / "assets"
+GLYPHS = pathlib.Path(__file__).with_name("glyphs.json")
 
 W, H = 1200, 600
 BASE = 500  # y of a week with no activity
@@ -45,46 +37,46 @@ NIGHT = dict(
 )
 
 
-def get(url):
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return r.read()
-
-
-def weeks():
-    """[(first day of week, total)] from the public contribution calendar."""
-    page = get(f"https://github.com/users/{USER}/contributions").decode()
-    days = {i: d for d, i in re.findall(r'data-date="([\d-]+)" id="([\w-]+)"', page)}
-    totals = {}
-    last = None
+def weeks(page):
+    """[(first day of week, total)] and the last day, or an error if anything looks off."""
+    days = {i: dt.date.fromisoformat(d) for d, i in
+            re.findall(r'data-date="(\d{4}-\d\d-\d\d)" id="(contribution-day-component-\d+-\d+)"', page)}
+    counts = {}
     for cell, tip in re.findall(r'<tool-tip[^>]*for="([\w-]+)"[^>]*>([^<]*)', page):
-        if cell not in days:
-            continue
-        day = dt.date.fromisoformat(days[cell])
-        count = re.match(r"([\d,]+) contribution", tip)
+        if cell in days:
+            found = re.fullmatch(r"(No|\d{1,3}(?:,\d{3})*|\d{1,6}) contributions? on [A-Z][a-z]+ \d{1,2}[a-z]{2}\.", tip.strip(), re.ASCII)
+            if not found:
+                raise ValueError("a day has an unexpected label")
+            counts[days[cell]] = 0 if found[1] == "No" else int(found[1].replace(",", ""))
+    dates = sorted(counts)
+    if len(counts) != len(days) or not 358 <= len(dates) <= 372:
+        raise ValueError(f"expected a year of days, found {len(dates)} of {len(days)}")
+    if (dates[-1] - dates[0]).days != len(dates) - 1:
+        raise ValueError("the days are not consecutive")
+    totals = {}
+    for day in dates:
         sunday = day - dt.timedelta(days=(day.weekday() + 1) % 7)
-        totals[sunday] = totals.get(sunday, 0) + (int(count[1].replace(",", "")) if count else 0)
-        last = max(last or day, day)
-    if len(totals) < 50:
-        raise SystemExit("Could not read the contribution calendar; GitHub may have changed the page.")
-    return sorted(totals.items()), last
+        totals[sunday] = totals.get(sunday, 0) + counts[day]
+    return sorted(totals.items()), dates[-1]
 
 
 class Type:
-    def __init__(self, path, **axes):
-        font = TTFont(io.BytesIO(get(FONTS + path)))
-        self.font = instantiateVariableFont(font, axes) if axes else font
-        self.glyphs, self.cmap = self.font.getGlyphSet(), self.font.getBestCmap()
+    """Draws text as an SVG path from the stored outlines."""
+
+    def __init__(self, font):
+        self.em, self.glyphs = font["unitsPerEm"], font["glyphs"]
 
     def __call__(self, text, x, y, size, anchor="start"):
-        k = size / self.font["head"].unitsPerEm
-        names = [self.cmap[ord(c)] for c in text]
-        width = sum(self.glyphs[n].width for n in names) * k
+        k = size / self.em
+        width = sum(self.glyphs[c][0] for c in text) * k
         x -= {"start": 0, "middle": width / 2, "end": width}[anchor]
-        pen = SVGPathPen(self.glyphs, ntos=lambda v: f"{v:.1f}".rstrip("0").rstrip("."))
-        for n in names:
-            self.glyphs[n].draw(TransformPen(pen, (k, 0, 0, -k, x, y)))
-            x += self.glyphs[n].width * k
-        return pen.getCommands()
+        path = ""
+        for c in text:
+            advance, outline = self.glyphs[c]
+            for op, *p in outline:
+                path += op + " ".join(f"{v * k + x if i % 2 == 0 else y - v * k:.1f}" for i, v in enumerate(p))
+            x += advance * k
+        return path
 
 
 def swell(points):
@@ -128,6 +120,9 @@ def draw(p, data, last, title, label):
     # Deep enough to cover the bottom edge while the tide is still low.
     body = f"{line}V2600H0Z"
     bx, by = points[top]
+    # The highest week drifts left as the year moves on: keep its label off the sun and on the page.
+    sun = 452 if bx >= 960 else 1060
+    note = (bx - 112, "end") if bx >= 420 else (bx + 112, "start")
 
     months, seen = "", None
     for i, (sunday, _) in enumerate(data):
@@ -146,7 +141,7 @@ def draw(p, data, last, title, label):
         spots = [(560, 60), (640, 128), (718, 52), (800, 150), (858, 74), (930, 40), (1010, 66), (1140, 48), (1160, 180), (300, 262), (600, 236), (36, 50), (880, 214)]
         stars = '<g fill="#fff6da">' + "".join(f'<circle cx="{x}" cy="{y}" r="{2 + i % 3 * .8:.1f}"/>' for i, (x, y) in enumerate(spots)) + "</g>"
     glints = "".join(
-        f'<path d="M{452 - w} {y}H{452 + w}"/>' for w, y in ((92, 430), (66, 443), (78, 456), (40, 469), (52, 482)))
+        f'<path d="M{sun - w} {y}H{sun + w}"/>' for w, y in ((92, 430), (66, 443), (78, 456), (40, 469), (52, 482)))
     drop = (BASE - by) * 0.95
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{alt}">
@@ -172,7 +167,7 @@ def draw(p, data, last, title, label):
 <g clip-path="url(#frame)">
 <path fill="url(#sky)" d="M0 0H{W}V{HORIZON}H0Z"/>
 {stars}
-<circle cx="452" cy="356" r="104" fill="{p['sun']}" clip-path="url(#above)"/>
+<circle cx="{sun}" cy="356" r="104" fill="{p['sun']}" clip-path="url(#above)"/>
 <path fill="{p['isle'][0]}" d="M640 {HORIZON}C680 402 700 366 742 360S792 390 826 386S888 404 930 {HORIZON}Z"/>
 <path fill="{p['isle'][1]}" d="M560 {HORIZON}C596 408 622 384 664 384S730 408 780 {HORIZON}ZM0 {HORIZON}V376C40 372 72 396 104 396S150 410 176 {HORIZON}Z"/>
 <path fill="url(#far)" d="M0 {HORIZON}H{W}V{H}H0Z"/>
@@ -185,7 +180,7 @@ def draw(p, data, last, title, label):
 <g class="ride"><g transform="translate({bx:.1f} {by - 8:.1f}) rotate(-6) scale(.8)"><g class="bob">{boat(p['stars'])}</g></g></g>
 <path fill="{p['ink']}" d="{title(NAME, 56, 148, 112)}"/>
 <path fill="{p['ink']}" d="{label(TAGLINE, 62, 204, 36)}"/>
-<path fill="{p['ink']}" d="{label(crest, bx - 112, by - 24, 25, 'end')}"/>
+<path fill="{p['ink']}" d="{label(crest, note[0], by - 24, 25, note[1])}"/>
 <g fill="{p['water_ink']}">{months}<path d="{label(caption, 40, 578, 25)}"/></g>
 </g>
 </svg>
@@ -196,14 +191,14 @@ def month_mark(label, text, x):
     return f'<path opacity=".8" d="{label(text, x, 538, 21, "middle")}"/>'
 
 
-def main():
-    data, last = weeks()
-    title = Type("caprasimo/Caprasimo-Regular.ttf")
-    label = Type("gabarito/Gabarito%5Bwght%5D.ttf", wght=600)
-    OUT.mkdir(exist_ok=True)
+def main(page, out):
+    data, last = weeks(pathlib.Path(page).read_text(encoding="utf-8"))
+    fonts = json.loads(GLYPHS.read_text(encoding="utf-8"))
+    title, label = Type(fonts["title"]), Type(fonts["label"])
     for name, palette in (("day", DAY), ("night", NIGHT)):
-        (OUT / f"sea-{name}.svg").write_text(draw(palette, data, last, title, label))
+        pathlib.Path(out, f"sea-{name}.svg").write_text(draw(palette, data, last, title, label), encoding="utf-8")
     print(f"{sum(c for _, c in data):,} contributions, {len(data)} weeks up to {last}")
 
 
-main()
+if __name__ == "__main__":
+    main(*sys.argv[1:])
